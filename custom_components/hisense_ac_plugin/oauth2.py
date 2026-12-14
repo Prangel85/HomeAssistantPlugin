@@ -190,7 +190,20 @@ class HisenseOAuth2Implementation(config_entry_oauth2_flow.LocalOAuth2Implementa
                     f"Refresh token rejected by ConnectLife ({resp.status})"
                 )
             resp.raise_for_status()
-            new_token = dict(await resp.json())
+            new_token = dict(await resp.json(content_type=None))
+
+        # The server may answer HTTP 200 with an error body, e.g.
+        # {"resultCode": 1, "error": 600906, "error_description": "Illegal app"}.
+        if not new_token.get("access_token") or new_token.get("resultCode") not in (None, 0):
+            _LOGGER.warning(
+                "Token refresh rejected by ConnectLife: error=%s description=%s resultCode=%s",
+                new_token.get("error"),
+                new_token.get("error_description"),
+                new_token.get("resultCode"),
+            )
+            raise ConfigEntryAuthFailed(
+                f"Token refresh rejected by ConnectLife: {new_token.get('error_description') or new_token.get('error')}"
+            )
 
         if "expires_in" in new_token and "expires_at" not in new_token:
             new_token["expires_at"] = time.time() + new_token["expires_in"]
