@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET
 
 from .const import DOMAIN, OAUTH2_AUTHORIZE, OAUTH2_TOKEN, CLIENT_ID, CLIENT_SECRET
@@ -171,14 +172,28 @@ class HisenseOAuth2Implementation(config_entry_oauth2_flow.LocalOAuth2Implementa
         if not refresh_token:
             raise ValueError("No refresh token available")
 
-        new_token = await self._token_request(
-            {
+        session = async_get_clientsession(self.hass)
+        async with session.post(
+            OAUTH2_TOKEN,
+            data={
                 "grant_type": "refresh_token",
                 "client_id": self.client_id,
                 "client_secret": self.client_secret,
                 "refresh_token": refresh_token,
-            }
-        )
+                "redirect_uri": self.redirect_uri,
+            },
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as resp:
+            if resp.status in (400, 401, 403):
+                # Refresh token rejected: a new login is required.
+                raise ConfigEntryAuthFailed(
+                    f"Refresh token rejected by ConnectLife ({resp.status})"
+                )
+            resp.raise_for_status()
+            new_token = dict(await resp.json())
+
+        if "expires_in" in new_token and "expires_at" not in new_token:
+            new_token["expires_at"] = time.time() + new_token["expires_in"]
 
         _LOGGER.debug("Token refreshed successfully")
         return new_token
