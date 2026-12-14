@@ -8,6 +8,10 @@
                 "data": {
                     "confirm_auth": "Sì, voglio autenticarmi"
                 }
+            },
+            "reauth_confirm": {
+                "title": "Accedi di nuovo a ConnectLife",
+                "description": "L'accesso a ConnectLife è scaduto o è stato revocato. Fai clic su INVIA per accedere di nuovo."
             }
         },
         "abort": {
@@ -16,7 +20,8 @@
             "authorize_url_fail": "Errore nella generazione dell'URL di autorizzazione.",
             "missing_configuration": "Il componente non è configurato. Segui la documentazione.",
             "no_url_available": "Nessun URL disponibile. Per informazioni su questo errore, [consulta la sezione di aiuto]({docs_url})",
-            "oauth_error": "Ricevuti dati del token non validi."
+            "oauth_error": "Ricevuti dati del token non validi.",
+            "reauth_successful": "Riautenticazione completata con successo."
         }
     },
     "options": {

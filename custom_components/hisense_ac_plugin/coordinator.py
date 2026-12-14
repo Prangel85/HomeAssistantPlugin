@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import HisenseApiClient, DeviceInfo
@@ -62,6 +63,8 @@ class HisenseACPluginDataUpdateCoordinator(DataUpdateCoordinator):
             self._websocket_connected = True
 
             return True
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as error:
             _LOGGER.warning("Error setting up coordinator: %s", error)
             return False
@@ -85,7 +88,7 @@ class HisenseACPluginDataUpdateCoordinator(DataUpdateCoordinator):
             return self._devices
             
         except Exception as error:
-            if isinstance(error, UpdateFailed):
+            if isinstance(error, (UpdateFailed, ConfigEntryAuthFailed)):
                 raise
             raise UpdateFailed(f"Error communicating with API: {error}") from error
 

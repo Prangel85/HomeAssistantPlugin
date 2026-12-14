@@ -1,12 +1,15 @@
 """OAuth2 implementation for Hisense AC Plugin."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any, cast
 
 import aiohttp
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET
 
@@ -24,11 +27,16 @@ class OAuth2Session:
         hass: HomeAssistant,
         oauth2_implementation: HisenseOAuth2Implementation,
         token: dict[str, Any] | None = None,
+        config_entry: ConfigEntry | None = None,
     ) -> None:
         """Initialize OAuth2 session."""
         self.hass = hass
         self.oauth2_implementation = oauth2_implementation
         self.token = token or {}
+        self._config_entry = config_entry
+        # Serialise refreshes: with rotating refresh tokens a second concurrent
+        # refresh would reuse an already-consumed token and be rejected.
+        self._refresh_lock = asyncio.Lock()
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30))
         
         _LOGGER.debug("Initialized OAuth2Session with token info: %s", {
@@ -36,17 +44,51 @@ class OAuth2Session:
             for k, v in self.token.items()
         })
 
-    async def async_ensure_token_valid(self) -> None:
-        """Ensure that the token is valid."""
-        if not self.token:
-            _LOGGER.error("No token available")
-            raise ValueError("No token available")
-            
-        if self._is_token_expired():
-            _LOGGER.debug("Token has expired, refreshing...")
-            token_data = await self.oauth2_implementation.async_refresh_token(self.token)
-            self.token.update(token_data)
+    async def async_ensure_token_valid(self, force: bool = False) -> None:
+        """Ensure that the token is valid, refreshing (and persisting) if needed.
+
+        With ``force`` the token is refreshed even if it looks valid (used when
+        the server answers 401 before the local expiry time).
+        """
+        stale_access_token = self.token.get("access_token")
+        async with self._refresh_lock:
+            if not self.token:
+                raise ConfigEntryAuthFailed("No token available")
+
+            if force:
+                if self.token.get("access_token") != stale_access_token:
+                    return  # another task already refreshed it meanwhile
+            elif not self._is_token_expired():
+                return
+
+            _LOGGER.debug("Refreshing token (force=%s)...", force)
+            try:
+                token_data = await self.oauth2_implementation.async_refresh_token(
+                    self.token
+                )
+            except aiohttp.ClientResponseError as err:
+                if err.status in (400, 401, 403):
+                    # Refresh token rejected: only a new login can fix this.
+                    raise ConfigEntryAuthFailed(
+                        f"Refresh token rejected by ConnectLife ({err.status})"
+                    ) from err
+                raise
+            except ValueError as err:
+                raise ConfigEntryAuthFailed(str(err)) from err
+
+            # Keep the old refresh_token if the server did not send a new one.
+            self.token = {**self.token, **token_data}
+            self._persist_token()
             _LOGGER.debug("Token refreshed successfully")
+
+    def _persist_token(self) -> None:
+        """Save the current token in the config entry so it survives restarts."""
+        if self._config_entry is None:
+            return
+        self.hass.config_entries.async_update_entry(
+            self._config_entry,
+            data={**self._config_entry.data, "token": dict(self.token)},
+        )
 
     def _is_token_expired(self) -> bool:
         """Check if token is expired."""

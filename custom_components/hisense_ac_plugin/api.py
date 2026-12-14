@@ -15,7 +15,7 @@ import re
 import hmac
 import aiohttp
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
@@ -313,6 +313,7 @@ class HisenseApiClient:
         endpoint: str,
         data: dict | None = None,
         headers: dict | None = None,
+        _auth_retry: bool = True,
     ) -> dict:
         """Make an API request."""
         _LOGGER.debug("Making API request: %s %s", method, endpoint)
@@ -416,12 +417,16 @@ class HisenseApiClient:
                 _LOGGER.debug("Headers: %s", dict(resp.headers))
                 _LOGGER.debug("Body: %s", response_text)
                 
-                # if resp.status == 401:
-                #     _LOGGER.warning("Token expired, refreshing...")
-                #     await self.oauth_session.async_ensure_token_valid()
-                #     # Retry the request once
-                #     return await self._api_request(method, endpoint, data, headers)
-                    
+                if resp.status == 401 and _auth_retry:
+                    # Token rejected before its local expiry: force a refresh
+                    # and retry once (raises ConfigEntryAuthFailed if the
+                    # refresh token is no longer valid).
+                    _LOGGER.debug("401 received, forcing token refresh and retrying")
+                    await self.oauth_session.async_ensure_token_valid(force=True)
+                    return await self._api_request(
+                        method, endpoint, data, None, _auth_retry=False
+                    )
+
                 resp.raise_for_status()
                 
                 try:
@@ -439,7 +444,7 @@ class HisenseApiClient:
                 # _LOGGER.debug("API response: %s", json.dumps(response_data, indent=2))    
                 return response_data
                 
-        except HisenseApiError:
+        except (HisenseApiError, ConfigEntryAuthFailed):
             raise
         except (aiohttp.ClientError, TimeoutError) as err:
             # Not logged at error level here: the caller (coordinator) raises
@@ -659,6 +664,8 @@ class HisenseApiClient:
 
             return devices
             
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as err:
             _LOGGER.debug("Failed to fetch devices: %s", err)
             raise UpdateFailed(f"Error communicating with API: {err}") from err

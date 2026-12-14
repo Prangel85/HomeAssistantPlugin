@@ -11,7 +11,7 @@ from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.const import CONF_NAME
-from homeassistant.config_entries import ConfigEntry, OptionsFlow
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, OptionsFlow
 
 from .const import DOMAIN, OAUTH2_AUTHORIZE, OAUTH2_TOKEN, CLIENT_ID, CLIENT_SECRET
 from .oauth2 import HisenseOAuth2Implementation, OAUTH2_CALLBACK_URL
@@ -158,6 +158,26 @@ class OAuth2FlowHandler(
             _LOGGER.error("Failed to generate authorize URL: %s", err)
             return self.async_abort(reason="authorize_url_fail")
 
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
+        """Start re-authentication when the stored refresh token is rejected."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Ask the user to log in again to ConnectLife."""
+        if user_input is None:
+            return self.async_show_form(step_id="reauth_confirm", data_schema=vol.Schema({}))
+
+        self._flow_impl = HisenseOAuth2Implementation(self.hass)
+        self.flow_impl = self._flow_impl
+        try:
+            url = await self._flow_impl.async_generate_authorize_url(self.flow_id)
+        except Exception as err:
+            _LOGGER.error("Failed to generate authorize URL: %s", err)
+            return self.async_abort(reason="authorize_url_fail")
+        return self.async_external_step(step_id="auth", url=url)
+
     async def async_step_creation(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Handle creation step."""
         _LOGGER.debug("Starting creation step with user_input: %s", user_input)
@@ -170,6 +190,13 @@ class OAuth2FlowHandler(
             for k, v in data.items()
         })
         
+        if self.source == SOURCE_REAUTH:
+            entry = self._get_reauth_entry()
+            return self.async_update_reload_and_abort(
+                entry,
+                data_updates={**data, "auth_implementation": DOMAIN, "implementation": DOMAIN},
+            )
+
         return self.async_create_entry(
             title=self.flow_impl.name,
             data={
