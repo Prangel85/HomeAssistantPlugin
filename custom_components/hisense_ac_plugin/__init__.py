@@ -53,14 +53,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass, entry
     )
     
-    # Create Home Assistant's OAuth2Session for token management
-    ha_session = config_entry_oauth2_flow.OAuth2Session(hass, entry, implementation)
-    
-    # Get the token data and add expiration time
-    token_info = await ha_session.async_ensure_token_valid()
-    if token_info is None:
-        token_info = entry.data.get("token", {})
-    
+    # Our own session refreshes (and persists) the token; Home Assistant's
+    # built-in check treats the server's empty 400 as a temporary error and
+    # would never start the re-login flow.
+    token_info = dict(entry.data.get("token", {}))
+
     if "expires_in" in token_info and "expires_at" not in token_info:
         token_info["expires_at"] = time.time() + token_info["expires_in"]
     
